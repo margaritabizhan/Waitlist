@@ -10,6 +10,7 @@ const WATCH = [
   { date: '2027-01-09', time: '10:50 AM', name: 'Intermediate Silks' },
   { date: '2027-01-18', time: '8:20 PM',  name: 'Intermediate Rope' },
   { date: '2027-02-01', time: '8:20 PM',  name: 'Intermediate Rope' },
+  { date: '2027-01-09', time: '1:10 PM',  name: 'Intermediate Rope' },  // TEST: has open spots – remove after testing
 ];
 
 const SCHEDULE_URL =
@@ -60,8 +61,11 @@ function parseCards(text, heading) {
 async function gotoDate(page, isoDate) {
   const [y, m, d] = isoDate.split('-').map(Number);
   const wantHeader = `${MONTHS[m - 1]} ${y}`;
-  await page.goto(SCHEDULE_URL, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Open calendar' }).click();
+  await page.goto(SCHEDULE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  const calendarBtn = page.getByRole('button', { name: 'Open calendar' });
+  await calendarBtn.waitFor({ timeout: 45000 });
+  await page.waitForTimeout(1000);
+  await calendarBtn.click();
   for (let k = 0; k < 24; k++) {
     if (await page.getByText(wantHeader, { exact: true }).count()) break;
     await page.getByRole('button', { name: 'Next month' }).click();
@@ -97,7 +101,11 @@ async function notify(title, message) {
   const today = new Date().toISOString().slice(0, 10);
   const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE)) : {};
   const browser = await chromium.launch();
-  const page = await browser.newPage();
+  const page = await browser.newPage({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
+               '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    viewport: { width: 1280, height: 1000 },
+  });
   let failures = 0;
 
   for (const w of WATCH) {
@@ -120,7 +128,11 @@ async function notify(title, message) {
       state[key] = status;
     } catch (e) {
       failures++;
-      console.log(`${key}: ERROR ${e.message}`);
+      console.log(`${key}: ERROR ${e.message.split('\n')[0]}`);
+      try {
+        console.log('  page title: ' + (await page.title()));
+        console.log('  page text: ' + (await page.locator('body').innerText()).slice(0, 300).replace(/\n/g, ' | '));
+      } catch {}
     }
   }
   await browser.close();
