@@ -15,8 +15,6 @@ const WATCH = [
 
 const SCHEDULE_URL =
   'https://go.mindbodyonline.com/book/widgets/schedules/view/4b72591d2dd/schedule';
-const BOOK_URL =
-  'https://www.aerialartsnyc.com/book-classes-rentals/weekly-class-schedule/';
 const NTFY_TOPIC = process.env.NTFY_TOPIC;   // set as a GitHub secret
 const STATE_FILE = 'state/last.json';        // remembers what was already announced
 
@@ -103,7 +101,7 @@ async function notify(title, message) {
   const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: 'POST',
     body: message,
-    headers: { Title: title, Priority: 'high', Tags: 'tada', Click: BOOK_URL },
+    headers: { Title: title, Priority: 'high', Tags: 'tada' },
   });
   // (Logs of a public repo are public, so only the topic's length is printed.)
   console.log(`  notification sent to a ${topic.length}-character topic: ` +
@@ -135,7 +133,7 @@ async function notify(title, message) {
 
       if (status === 'open') {   // alert on every run while a spot is open
         await notify('Spot open! ' + w.name,
-          `${w.name} on ${w.date} at ${w.time} has a spot. Tap to book.`);
+          `${w.name} on ${w.date} at ${w.time} has a spot.`);
       }
       if (status === 'not-found' && state[key] !== 'not-found') {
         await notify('Class not found', `${key} is not on the schedule (cancelled or moved?).`);
