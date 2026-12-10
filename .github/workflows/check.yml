@@ -31,6 +31,7 @@ jobs:
       - name: Check schedule
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          RUN_EVENT: ${{ github.event_name }}
         run: node check.js
 
       - uses: actions/cache/save@v4
