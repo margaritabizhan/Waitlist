@@ -10,6 +10,7 @@ const WATCH = [
   { date: '2027-01-09', time: '10:50 AM', name: 'Intermediate Silks' },
   { date: '2027-01-18', time: '8:20 PM',  name: 'Intermediate Rope' },
   { date: '2027-02-01', time: '8:20 PM',  name: 'Intermediate Rope' },
+  { date: '2026-12-13', time: '11:00 AM', name: 'Aerial Open Workout (approval required)' },
   { date: '2027-01-09', time: '1:10 PM',  name: 'Intermediate Rope' },  // TEST: has open spots – remove after testing
 ];
 
