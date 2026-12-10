@@ -1,17 +1,15 @@
-// Checks Aerial Arts NYC's public Mindbody schedule for open spots
-// and sends a phone notification through ntfy.sh when one opens up.
+// Checks Aerial Arts NYC's public Mindbody schedule for open spots in the
+// classes listed in watchlist.json, and sends a Bark notification to your
+// phone while one has a spot. Also sends a daily summary at 9 AM New York time.
 // Uses only the public schedule page – no login needed.
 
 const { chromium } = require('playwright');
 const fs = require('fs');
 
-// ---- The classes to watch (edit this list) ----
-const WATCH = [
-  { date: '2027-01-09', time: '10:50 AM', name: 'Intermediate Silks' },
-  { date: '2027-01-18', time: '8:20 PM',  name: 'Intermediate Rope' },
-  { date: '2027-02-01', time: '8:20 PM',  name: 'Intermediate Rope' },
-  { date: '2027-01-09', time: '1:10 PM',  name: 'Intermediate Rope' },  // TEST: has open spots – remove after testing
-];
+// The classes to watch live in watchlist.json – edit that file, not this one.
+const WATCHLIST_FILE = 'watchlist.json';
+const SUMMARY_HOUR = 9;                      // daily summary after 9 AM New York time
+const TIME_ZONE = 'America/New_York';
 
 const SCHEDULE_URL =
   'https://go.mindbodyonline.com/book/widgets/schedules/view/4b72591d2dd/schedule';
@@ -87,36 +85,31 @@ async function gotoDate(page, isoDate) {
   }
 }
 
-// Sends the alert to every service that has a secret set (Bark and/or ntfy).
-async function notify(title, message) {
-  if (!BARK_KEY && !NTFY_TOPIC) {
-    console.log('  NOT SENT: neither BARK_KEY nor NTFY_TOPIC is set');
-    return;
-  }
-  if (BARK_KEY) {
-    try { await notifyBark(title, message); }
+// Sends a notification. kind = 'alert' (urgent, alarm sound) or 'summary' (quiet).
+async function notify(title, message, kind = 'alert') {
+  if (!BARK_KEY) {
+    console.log('  NOT SENT: the BARK_KEY secret is missing or empty');
+  } else {
+    try { await notifyBark(title, message, kind); }
     catch (e) { console.log('  Bark: failed: ' + e.message); }
   }
-  if (NTFY_TOPIC) {
-    try { await notifyNtfy(title, message); }
-    catch (e) { console.log('  ntfy: failed: ' + e.message); }
-  }
+  // ntfy is switched off for now. To turn it back on, remove the // from the 4 lines below.
+  // if (NTFY_TOPIC) {
+  //   try { await notifyNtfy(title, message); }
+  //   catch (e) { console.log('  ntfy: failed: ' + e.message); }
+  // }
 }
 
-async function notifyBark(title, message) {
+async function notifyBark(title, message, kind) {
   // Accept either the key alone or a pasted "https://api.day.app/KEY/..." link
   const key = BARK_KEY.trim().replace(/^https?:\/\/api\.day\.app\//i, '').split('/')[0];
+  const style = kind === 'summary'
+    ? { level: 'active', group: 'Daily summary' }
+    : { level: 'timeSensitive', sound: 'alarm', group: 'Class alerts' }; // shows during Focus (if allowed)
   const res = await fetch('https://api.day.app/push', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json; charset=utf-8' },
-    body: JSON.stringify({
-      device_key: key,
-      title,
-      body: message,
-      level: 'timeSensitive',   // shows even when a Focus mode is on (if allowed)
-      sound: 'alarm',
-      group: 'Class alerts',
-    }),
+    body: JSON.stringify({ device_key: key, title, body: message, ...style }),
   });
   const data = await res.json().catch(() => ({}));
   console.log(`  Bark: answered ${res.status}${data.message ? ' (' + data.message + ')' : ''}`);
@@ -139,50 +132,150 @@ async function notifyNtfy(title, message) {
   console.log(`  ntfy: sent to a ${topic.length}-character topic, answered ${res.status}`);
 }
 
-(async () => {
-  const today = new Date().toISOString().slice(0, 10);
-  // A run you start by hand ("Run workflow") always alerts, so you can test it.
-  const manual = process.env.RUN_EVENT === 'workflow_dispatch';
-  const state = !manual && fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE)) : {};
-  const browser = await chromium.launch();
-  const page = await browser.newPage({
-    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
-               '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    viewport: { width: 1280, height: 1000 },
-  });
-  let failures = 0;
+// Current date ("2027-01-09") and hour (0–23) in New York.
+function nyNow() {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date()).map(p => [p.type, p.value]));
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
+}
 
-  for (const w of WATCH) {
-    const key = `${w.date} ${w.time} ${w.name}`;
-    if (w.date < today) { console.log(`${key}: past, skipping`); continue; }
-    try {
-      await gotoDate(page, w.date);
-      const cards = parseCards(await page.locator('body').innerText(), dayHeading(w.date));
-      const card = cards.find(c => c.time === w.time && c.name === w.name);
-      const status = card ? card.status : 'not-found';
-      console.log(`${key}: ${status}`);
+// "2027-01-09" -> "Sat Jan 9"
+function shortDate(isoDate) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US',
+    { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+}
 
-      if (status === 'open') {   // alert on every run while a spot is open
-        await notify('Spot open! ' + w.name,
-          `${w.name} on ${w.date} at ${w.time} has a spot.`);
-      }
-      if (status === 'not-found' && state[key] !== 'not-found') {
-        await notify('Class not found', `${key} is not on the schedule (cancelled or moved?).`);
-      }
-      state[key] = status;
-    } catch (e) {
-      failures++;
-      console.log(`${key}: ERROR ${e.message.split('\n')[0]}`);
-      try {
-        console.log('  page title: ' + (await page.title()));
-        console.log('  page text: ' + (await page.locator('body').innerText()).slice(0, 300).replace(/\n/g, ' | '));
-      } catch {}
+// Reads watchlist.json and separates valid entries from ones with mistakes.
+function loadWatchlist() {
+  const raw = JSON.parse(fs.readFileSync(WATCHLIST_FILE, 'utf8'));
+  if (!Array.isArray(raw)) throw new Error('the file must be a list: [ {...}, {...} ]');
+  const valid = [], problems = [];
+  raw.forEach((e, i) => {
+    const where = `entry ${i + 1}`;
+    const date = String(e.date || '').trim();
+    // "08:20pm" / "8:20 pm" -> "8:20 PM", the way the schedule shows it
+    const time = String(e.time || '').trim().toUpperCase()
+      .replace(/\s*(AM|PM)$/, ' $1').replace(/^0(\d)/, '$1');
+    const name = String(e.class || '').trim();
+    const [y, m, d] = date.split('-').map(Number);
+    const real = new Date(Date.UTC(y, m - 1, d));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || real.getUTCMonth() !== m - 1 || real.getUTCDate() !== d) {
+      problems.push(`${where}: date "${e.date}" should look like 2027-01-18`);
+    } else if (!TIME_RE.test(time)) {
+      problems.push(`${where}: time "${e.time}" should look like 8:20 PM`);
+    } else if (!name) {
+      problems.push(`${where}: "class" is missing`);
+    } else {
+      valid.push({ date, time, name });
     }
-  }
-  await browser.close();
-  fs.mkdirSync('state', { recursive: true });
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
-  if (failures === WATCH.length) process.exit(1);   // makes GitHub email you if the page changes
-})();
+  });
+  return { valid, problems };
+}
 
-module.exports = { parseCards };
+const LABELS = {
+  open: 'OPEN, book now!', full: 'Full', waitlist: 'Waitlist only',
+  'not-found': 'Not on the schedule', unknown: 'Unclear', error: "Couldn't check",
+};
+
+(async () => {
+  const now = nyNow();
+  // A run you start by hand ("Run workflow") always sends the daily summary, so you can test it.
+  const manual = process.env.RUN_EVENT === 'workflow_dispatch';
+  const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE)) : {};
+  const saveState = () => {
+    fs.mkdirSync('state', { recursive: true });
+    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2));
+  };
+
+  // 1. Read the watchlist
+  let watch, problems;
+  try {
+    ({ valid: watch, problems } = loadWatchlist());
+  } catch (e) {
+    console.log(`watchlist.json can't be read: ${e.message}`);
+    if (manual || state.watchlistError !== e.message) {
+      await notify('Watchlist problem', `watchlist.json can't be read: ${e.message}`);
+    }
+    state.watchlistError = e.message;
+    saveState();
+    process.exit(1);
+  }
+  delete state.watchlistError;
+  problems.forEach(p => console.log('watchlist.json ' + p));
+  const problemsKey = problems.join('\n');
+  if (problems.length && (manual || state.watchlistProblems !== problemsKey)) {
+    await notify('Watchlist problem', 'Fix these in watchlist.json (skipped until then):\n' + problemsKey);
+  }
+  state.watchlistProblems = problemsKey;
+
+  const upcoming = watch.filter(w => w.date >= now.date)
+                        .sort((a, b) => a.date.localeCompare(b.date));
+  watch.filter(w => w.date < now.date)
+       .forEach(w => console.log(`${w.date} ${w.time} ${w.name}: past, skipping`));
+
+  // 2. Check each upcoming class (each date's page is loaded once)
+  const results = [];
+  let failures = 0;
+  if (upcoming.length) {
+    const browser = await chromium.launch();
+    const page = await browser.newPage({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
+                 '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      viewport: { width: 1280, height: 1000 },
+    });
+    for (const date of [...new Set(upcoming.map(w => w.date))]) {
+      let cards = null;
+      try {
+        await gotoDate(page, date);
+        cards = parseCards(await page.locator('body').innerText(), dayHeading(date));
+      } catch (e) {
+        console.log(`${date}: ERROR ${e.message.split('\n')[0]}`);
+        try {
+          console.log('  page title: ' + (await page.title()));
+          console.log('  page text: ' + (await page.locator('body').innerText()).slice(0, 300).replace(/\n/g, ' | '));
+        } catch {}
+      }
+      for (const w of upcoming.filter(x => x.date === date)) {
+        const key = `${w.date} ${w.time} ${w.name}`;
+        let status = 'error';
+        if (cards) {
+          const card = cards.find(c => c.time === w.time && c.name.toLowerCase() === w.name.toLowerCase());
+          status = card ? card.status : 'not-found';
+        } else {
+          failures++;
+        }
+        console.log(`${key}: ${status}`);
+        results.push({ ...w, status });
+
+        if (status === 'open') {   // alert on every run while a spot is open
+          await notify('Spot open! ' + w.name, `${w.name} on ${shortDate(w.date)} at ${w.time} has a spot.`);
+        }
+        if (status === 'not-found' && state[key] !== 'not-found') {
+          await notify('Class not found',
+            `${w.name} on ${shortDate(w.date)} at ${w.time} is not on the schedule. ` +
+            'Check the spelling in watchlist.json, or the class was cancelled or moved.');
+        }
+        if (status !== 'error') state[key] = status;
+      }
+    }
+    await browser.close();
+  }
+
+  // 3. Daily summary (first run after 9 AM New York time, or any manual run)
+  if (manual || (now.hour >= SUMMARY_HOUR && state.lastSummary !== now.date)) {
+    const lines = results.map(r =>
+      `• ${shortDate(r.date)} · ${r.time} · ${r.name}: ${LABELS[r.status] || r.status}`);
+    const body = lines.length
+      ? `Watching ${lines.length} class${lines.length === 1 ? '' : 'es'}:\n${lines.join('\n')}`
+      : 'Nothing to watch: watchlist.json is empty or all its classes have passed.';
+    await notify('Daily class watch', body + (problems.length ? '\n\n⚠️ watchlist.json has mistakes.' : ''), 'summary');
+    console.log('daily summary sent');
+    if (!manual) state.lastSummary = now.date;
+  }
+
+  saveState();
+  if (upcoming.length && failures === upcoming.length) process.exit(1);   // GitHub emails you if the page changes
+})();
