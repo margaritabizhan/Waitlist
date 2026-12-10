@@ -10,7 +10,6 @@ const WATCH = [
   { date: '2027-01-09', time: '10:50 AM', name: 'Intermediate Silks' },
   { date: '2027-01-18', time: '8:20 PM',  name: 'Intermediate Rope' },
   { date: '2027-02-01', time: '8:20 PM',  name: 'Intermediate Rope' },
-  { date: '2027-01-09', time: '1:10 PM',  name: 'Intermediate Rope' },  // TEST: has open spots – remove after testing
 ];
 
 const SCHEDULE_URL =
@@ -93,7 +92,13 @@ async function notify(title, message) {
     console.log('  NOT SENT: the NTFY_TOPIC secret is missing or empty');
     return;
   }
-  const topic = NTFY_TOPIC.trim();
+  // Accept either "my-topic" or a pasted "https://ntfy.sh/my-topic"
+  const topic = NTFY_TOPIC.trim().replace(/^https?:\/\/ntfy\.sh\//i, '').replace(/\/+$/, '');
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
+    console.log('  NOT SENT: the NTFY_TOPIC secret may only contain letters, numbers, - and _ ' +
+                '(no spaces, dots or slashes)');
+    return;
+  }
   const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: 'POST',
     body: message,
@@ -127,7 +132,7 @@ async function notify(title, message) {
       const status = card ? card.status : 'not-found';
       console.log(`${key}: ${status}`);
 
-      if (status === 'open' && state[key] !== 'open') {
+      if (status === 'open') {   // alert on every run while a spot is open
         await notify('Spot open! ' + w.name,
           `${w.name} on ${w.date} at ${w.time} has a spot. Tap to book.`);
       }
