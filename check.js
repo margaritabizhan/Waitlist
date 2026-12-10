@@ -89,17 +89,26 @@ async function gotoDate(page, isoDate) {
 }
 
 async function notify(title, message) {
-  if (!NTFY_TOPIC) { console.log('(no NTFY_TOPIC set) ' + message); return; }
-  await fetch(`https://ntfy.sh/${NTFY_TOPIC}`, {
+  if (!NTFY_TOPIC) {
+    console.log('  NOT SENT: the NTFY_TOPIC secret is missing or empty');
+    return;
+  }
+  const topic = NTFY_TOPIC.trim();
+  const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
     method: 'POST',
     body: message,
     headers: { Title: title, Priority: 'high', Tags: 'tada', Click: BOOK_URL },
   });
+  // (Logs of a public repo are public, so only the topic's length is printed.)
+  console.log(`  notification sent to a ${topic.length}-character topic: ` +
+              `ntfy answered ${res.status}`);
 }
 
 (async () => {
   const today = new Date().toISOString().slice(0, 10);
-  const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE)) : {};
+  // A run you start by hand ("Run workflow") always alerts, so you can test it.
+  const manual = process.env.RUN_EVENT === 'workflow_dispatch';
+  const state = !manual && fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE)) : {};
   const browser = await chromium.launch();
   const page = await browser.newPage({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 ' +
