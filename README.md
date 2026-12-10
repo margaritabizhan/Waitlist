@@ -1,8 +1,8 @@
 # Aerial Arts NYC class checker
 
 Every 15 minutes, GitHub opens the studio's public Mindbody schedule, looks at the
-classes listed in `check.js`, and sends a notification to your phone when one that
-was **Full** shows a **Book** button. No login or password is used.
+classes listed in `check.js`, and sends a notification to your phone on every check
+while one of them shows a **Book** button (i.e. has an open spot). No login or password is used.
 
 Watching:
 - Sat Jan 9, 10:50 AM, Intermediate Silks
@@ -31,7 +31,7 @@ Watching:
    and its status (`full`, `open`, ...).
 
 ## What you'll get
-- "Spot open! Intermediate Rope ...": tap it to open the booking page. Book fast!
+- "Spot open! Intermediate Rope ...": book it in your Mindbody app or on the studio site. Book fast!
 - "Class not found": the class was cancelled or moved.
 - If the check breaks (e.g. Mindbody redesigns the page), GitHub emails you that the
   workflow failed.
