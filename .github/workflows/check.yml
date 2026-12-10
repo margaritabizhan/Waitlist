@@ -3,6 +3,7 @@ name: Check class availability
 on:
   schedule:
     - cron: '*/15 * * * *'   # every 15 minutes (GitHub may run it a few minutes late)
+                             # the 9 AM daily summary is sent by the first run after 9 AM New York time
   workflow_dispatch:          # lets you press "Run workflow" by hand
 
 jobs:
