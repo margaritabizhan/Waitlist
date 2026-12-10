@@ -10,13 +10,13 @@ const WATCH = [
   { date: '2027-01-09', time: '10:50 AM', name: 'Intermediate Silks' },
   { date: '2027-01-18', time: '8:20 PM',  name: 'Intermediate Rope' },
   { date: '2027-02-01', time: '8:20 PM',  name: 'Intermediate Rope' },
-  { date: '2026-12-13', time: '11:00 AM', name: 'Aerial Open Workout (approval required)' },
   { date: '2027-01-09', time: '1:10 PM',  name: 'Intermediate Rope' },  // TEST: has open spots – remove after testing
 ];
 
 const SCHEDULE_URL =
   'https://go.mindbodyonline.com/book/widgets/schedules/view/4b72591d2dd/schedule';
-const NTFY_TOPIC = process.env.NTFY_TOPIC;   // set as a GitHub secret
+const BARK_KEY = process.env.BARK_KEY;       // set as a GitHub secret (optional)
+const NTFY_TOPIC = process.env.NTFY_TOPIC;   // set as a GitHub secret (optional)
 const STATE_FILE = 'state/last.json';        // remembers what was already announced
 
 const MONTHS = ['January','February','March','April','May','June','July',
@@ -87,11 +87,42 @@ async function gotoDate(page, isoDate) {
   }
 }
 
+// Sends the alert to every service that has a secret set (Bark and/or ntfy).
 async function notify(title, message) {
-  if (!NTFY_TOPIC) {
-    console.log('  NOT SENT: the NTFY_TOPIC secret is missing or empty');
+  if (!BARK_KEY && !NTFY_TOPIC) {
+    console.log('  NOT SENT: neither BARK_KEY nor NTFY_TOPIC is set');
     return;
   }
+  if (BARK_KEY) {
+    try { await notifyBark(title, message); }
+    catch (e) { console.log('  Bark: failed: ' + e.message); }
+  }
+  if (NTFY_TOPIC) {
+    try { await notifyNtfy(title, message); }
+    catch (e) { console.log('  ntfy: failed: ' + e.message); }
+  }
+}
+
+async function notifyBark(title, message) {
+  // Accept either the key alone or a pasted "https://api.day.app/KEY/..." link
+  const key = BARK_KEY.trim().replace(/^https?:\/\/api\.day\.app\//i, '').split('/')[0];
+  const res = await fetch('https://api.day.app/push', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({
+      device_key: key,
+      title,
+      body: message,
+      level: 'timeSensitive',   // shows even when a Focus mode is on (if allowed)
+      sound: 'alarm',
+      group: 'Class alerts',
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  console.log(`  Bark: answered ${res.status}${data.message ? ' (' + data.message + ')' : ''}`);
+}
+
+async function notifyNtfy(title, message) {
   // Accept either "my-topic" or a pasted "https://ntfy.sh/my-topic"
   const topic = NTFY_TOPIC.trim().replace(/^https?:\/\/ntfy\.sh\//i, '').replace(/\/+$/, '');
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) {
@@ -105,8 +136,7 @@ async function notify(title, message) {
     headers: { Title: title, Priority: 'high', Tags: 'tada' },
   });
   // (Logs of a public repo are public, so only the topic's length is printed.)
-  console.log(`  notification sent to a ${topic.length}-character topic: ` +
-              `ntfy answered ${res.status}`);
+  console.log(`  ntfy: sent to a ${topic.length}-character topic, answered ${res.status}`);
 }
 
 (async () => {
